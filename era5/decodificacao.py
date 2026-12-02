@@ -27,8 +27,8 @@ def abre(arquivo):
 
 
 for boia, (ano, lat_b, lon_b) in boias.items():
-    pasta = os.path.join(base, f"janeiro-{boia}-3em3h")
-    arquivos = sorted(glob.glob(os.path.join(pasta, f"era5_{boia}_{ano}_01_d*_3h.grib")))
+    pasta = os.path.join(base, f"fev-dez-{boia}-{ano}-3em3h")
+    arquivos = sorted(glob.glob(os.path.join(pasta, f"era5_{boia}_{ano}_d*_3h.grib")))
     print(f"\n=== Boia {boia} ({ano}) | {len(arquivos)} arquivos em {pasta}")
     if not arquivos:
         print("nenhum arquivo encontrado, pulando")
