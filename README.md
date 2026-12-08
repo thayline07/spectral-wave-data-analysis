@@ -2,6 +2,8 @@
 
 Repositório dedicado ao desenvolvimento de rotinas em Python para automação de download, controle de qualidade, análise e reconstrução espectral direcional de dados de ondas, utilizando como base histórica as estações oceanográficas do **National Data Buoy Center (NDBC/NOAA)**. A distribuição direcional da energia é reconstruída por três métodos: Fourier truncado, Máxima Entropia (MEM) de Lygre e Krogstad e MEM de Hashimoto e Kobune. O MEM de Hashimoto e Kobune é o método adotado para as análises; Fourier e Lygre e Krogstad ficam como comparação.
 
+O repositório também compara as boias com os espectros direcionais da reanálise **ERA5** (ECMWF) e analisa a distribuição conjunta de $H_s$ e $T_p$ das boias em relação ao conjunto de treinamento sintético do operador neural de Fourier (FNO), incluindo a identificação de registros bimodais.
+
 ---
 
 ## Boias e anos analisados
@@ -14,6 +16,8 @@ Repositório dedicado ao desenvolvimento de rotinas em Python para automação d
 
 A 46080 apresenta lacunas extensas em 2023 e 2024 (`analise.py` quantifica a perda de registros de cada série).
 
+Na comparação com o ERA5 foi usado um ano de cada boia, de 3 em 3 horas: 2025 para a 41004 e a 46080, e 2019 para a 41040.
+
 ---
 
 ## Organização das pastas
@@ -24,7 +28,9 @@ A 46080 apresenta lacunas extensas em 2023 e 2024 (`analise.py` quantifica a per
 | `histogramas/` | Histogramas de $H_s$ e $T_p$ (`histogramas.py`) e validação do $H_s$ contra o `WVHT` (`valida_hs.py`) |
 | `espectro-reconstrucao/` | Reconstrução direcional: espectro sintético (`espectro-teste.py`), instante específico, média diária e média sazonal |
 | `valida-reconstrucao/` | Verificação da reconstrução: comparação com a `wavespectra` (`teste_de_espectro_wavespectra.py`) e `valida_reconstrucao.py` |
-| `era5/` | Scripts de comparação com os espectros direcionais do ERA5 |
+| `era5/` | Download e decodificação do ERA5 (`era5-baixar-ano.py`, `decodifica_anos.py`) e comparação com as boias: $H_s$ (`compara_hs_ano.py`), espectro direcional (`reconstrucao_espectro.py`) e distribuição conjunta de $H_s$ e $T_p$ (`compara_distribuicao_conjunta_era5.py`) |
+| `distribuicao-conjunta/` | Distribuição conjunta de $H_s$ e $T_p$ das boias e cobertura do conjunto sintético (`distribuicao_conjunta_hs_tp.py`), registros bimodais (`bimodalidade_hs_tp.py`, `teste_bimodalidade_sintetico.py`) e mapa das boias (`mapa_boias.py`) |
+| `figuras/` | Exemplos das figuras geradas pelos scripts |
 
 ---
 
@@ -87,6 +93,52 @@ O projeto foi desenvolvido em scripts independentes e especializados para garant
     - **Tratamento dos dados**: remove duplicatas, troca o código de ausência `999` por `NaN`, alinha os cinco arquivos nos mesmos horários e aplica o fator $0.01$ a $r_1$ e $r_2$, conferindo que o máximo de $r_1$ não ultrapassa 1 (os arquivos de direção não são alterados em `99`).
     - **Verificação numérica**: calcula a maior diferença absoluta entre o espectro obtido pela rotina própria de Fourier e o da biblioteca. Para a boia 41004 em 01/01/2025 às 09:10 UTC, a diferença máxima foi de $2.43\times10^{-17}$ m²/Hz/grau, frente a um pico de $3.94\times10^{-2}$ m²/Hz/grau, isto é, da ordem do erro de arredondamento.
     - **Output**: mapa polar `espectro_wavespectra.png`, que pode usar os mesmos níveis de cores do mapa de Fourier da reconstrução direcional do mesmo instante.
+
+11. **`era5/era5-baixar-ano.py`**
+    - **Função**: Baixa do *Climate Data Store* (CDS) o espectro direcional bidimensional do ERA5 (conjunto `reanalysis-era5-complete`, *stream* de ondas, parâmetro 251.140) no ponto de grade de cada boia, de 3 em 3 horas, de 1º de janeiro a 31 de dezembro do ano escolhido. O ano é pedido em blocos de até 10 dias, salvos em `era5-{boia}-{ano}-3em3h/` como `.grib`. Blocos já baixados não são pedidos de novo, e o *download* é gravado primeiro como `.tmp`, de modo que um arquivo incompleto nunca fica com o nome final.
+    - **Fila e erros**: Quando o CDS informa fila cheia, o script espera 10 minutos e tenta de novo; erros de rede são repetidos até 5 vezes; erros do pedido (por exemplo, limite de custo ou acesso negado) interrompem o script. No fim, lista os blocos que falharam.
+    - **Opções**: `--lista` mostra os pedidos sem baixar nada; `--parte 1/2` e `--parte 2/2` dividem os pedidos para rodar em dois terminais.
+    - **Requisito**: conta no CDS, com a chave no arquivo `~/.cdsapirc`. Esse arquivo é pessoal e **não** deve ser colocado no repositório (está no `.gitignore`).
+
+12. **`era5/decodifica_anos.py`**
+    - **Função**: Lê os `.grib` do ano de cada boia com `xarray` (motor `cfgrib`) e salva um `.npz` por boia (`era5_{boia}_{ano}_01_3h.npz`) com o espectro `S` (tempo × direção × frequência, em m²·s·rad⁻¹), as frequências, as direções e os horários.
+    - **Ponto de grade**: Em cada arquivo, usa o ponto de grade mais próximo da boia que tenha dados. Arquivos baixados com uma área maior (mais de um ponto) são tratados da mesma forma. Se arquivos diferentes resultarem em pontos diferentes, o script avisa.
+    - **Conversão**: Os valores do ERA5 vêm em $\log_{10}$ e são convertidos com $S = 10^x$; os valores ausentes são substituídos por zero (ver "Decodificação do espectro do ERA5", abaixo). As direções, que no ERA5 indicam para onde a onda vai, são somadas a 180° e reordenadas, ficando na mesma convenção do NDBC (de onde a onda vem).
+    - **Conferência**: Imprime o número de arquivos, o número de horários (o esperado é $8 \times 365$ ou $8 \times 366$), o passo entre horários, a porcentagem de células vazias e a faixa de $H_s$.
+    - **Uso**: `python era5/decodifica_anos.py` decodifica as três boias; `python era5/decodifica_anos.py 46080` decodifica só a boia indicada.
+
+13. **`era5/compara_hs_ano.py`**
+    - **Função**: Compara o $H_s$ do ERA5 com o $H_s$ calculado a partir do espectro da boia, no ano inteiro. O $H_s$ do ERA5 é obtido somando as 24 direções ($\Delta\theta = 15° = \pi/12$ rad) e integrando em frequência pela regra do trapézio; o da boia, como no `analise.py`.
+    - **Pareamento**: Cada horário do ERA5 recebe o registro da boia mais próximo no tempo (`pd.merge_asof`, tolerância de 20 minutos).
+    - **Saída**: Imprime $N$, erro médio (ERA5 − boia), RMSE, $r$ e os máximos, na faixa completa e na faixa de frequências comum às duas grades ($0.0345$ a $0.485$ Hz). Gera, para cada boia, a dispersão (`dispersao_hs_era5_{boia}_ano.png`) e a série temporal (`serie_hs_era5_{boia}_ano.png`), com a localidade e as coordenadas da boia no título.
+    - **Uso**: `python era5/compara_hs_ano.py` ou, para algumas boias, `python era5/compara_hs_ano.py 41004 41040`.
+
+14. **`era5/reconstrucao_espectro.py`**
+    - **Função**: Compara, em um instante escolhido (`boia_id`, `ano` e `instante` no cabeçalho), o espectro direcional do ERA5 com o da boia reconstruído pelo MEM de Hashimoto e Kobune.
+    - **Comparação**: O espectro da boia é integrado em frequência (regra do trapézio) na faixa comum de $0.0345$ a $0.485$ Hz, e a distribuição angular, calculada a cada 1°, é agrupada em setores de 15°, a resolução do ERA5. Para cada um, calcula a fração de energia por setor, a direção média (média circular, com `atan2`) e o setor de maior energia.
+    - **Saída**: Mapas polares lado a lado (`polar_era5_vs_boia_{boia}_{AAAAMMDD_HHMM}.png`), com a mesma escala de cores, e a energia por setor (`direcao_era5_vs_boia_{boia}_{AAAAMMDD_HHMM}.png`). No mapa polar, o ERA5 é interpolado (*spline* bicúbica em $\log f$ e $\theta$) apenas para a visualização; os números são calculados sobre a grade original.
+
+15. **`era5/compara_distribuicao_conjunta_era5.py`**
+    - **Função**: Faz o histograma 2D de $(H_s, T_p)$ da boia e do ERA5 nos mesmos instantes (pareamento de 20 minutos), no ano do ERA5 de cada boia. As duas figuras de cada boia usam as caixas de $T_p$ das frequências do ERA5, e todas as figuras usam a mesma escala de cores e os mesmos eixos, por isso as três boias são processadas juntas.
+    - **Saída**: Imprime a fração dos instantes dentro do retângulo do conjunto sintético, as frações com $H_s < 1$ m e $T_p < 5$ s e a esbeltez mediana e máxima. Gera `hist2d_pareado_boia_{boia}_{ano}.png` e `hist2d_pareado_era5_{boia}_{ano}.png`.
+
+16. **`distribuicao-conjunta/distribuicao_conjunta_hs_tp.py`**
+    - **Função**: Histograma 2D de $(H_s, T_p)$ de cada boia com todos os anos (ou só o ano do ERA5, com `SO_ANO_ERA5 = True`), com cor em escala logarítmica, a mesma escala de cores e os mesmos eixos nas três boias.
+    - **Caixas**: $H_s$ em caixas de 0.25 m; $T_p$ com uma caixa por valor possível ($T_p = 1/f$), com as bordas nos pontos médios entre valores vizinhos (ver "Distribuição conjunta", abaixo).
+    - **Cobertura sintética**: Desenha o retângulo $1 \le H_s \le 6$ m, $5 \le T_p \le 15$ s, que delimita o conjunto de treinamento do FNO, e imprime a fração dos registros dentro dele e de que lado ficam os de fora. Desenha também curvas de esbeltez constante e a esbeltez máxima observada.
+    - **Saída**: `hist2d_hs_tp_{boia}_{anos}.png`.
+
+17. **`distribuicao-conjunta/bimodalidade_hs_tp.py`**
+    - **Função**: Classifica cada registro das boias como bimodal ou não (critério em "Registros bimodais", abaixo) e faz o histograma 2D de $(H_s, T_p)$ em que a cor é a fração de registros bimodais da caixa (escala de 0 a 1, mesmos eixos nas três boias). Caixas com menos de 10 registros ficam em branco.
+    - **Saída**: Imprime o total de registros, o número e a fração de bimodais e as frações dentro e fora do retângulo do conjunto sintético. Gera `bimodal_hs_tp_{boia}_{anos}.png`.
+    - **Dados**: lê `dados/{boia}_{ano}/dados_{boia}_{ano}.pkl` a partir da variável `BASE`; anos sem arquivo são pulados.
+
+18. **`distribuicao-conjunta/teste_bimodalidade_sintetico.py`**
+    - **Função**: Testa os critérios de bimodalidade em espectros sintéticos cuja resposta é conhecida, nas 47 frequências do NDBC: espectros JONSWAP com um pico e somas de dois JONSWAP com períodos diferentes. A cada espectro é aplicado um ruído $\chi^2_\nu/\nu$ (com $\nu$ graus de liberdade, variável `GL`) e arredondamento para duas casas decimais, como nos arquivos do NDBC.
+    - **Saída**: Imprime, para cada critério (só altura com 20%, só altura com 40% e o critério com vale e separação em frequência), a porcentagem de espectros com um pico chamados de bimodais e a de espectros com dois picos detectados.
+
+19. **`distribuicao-conjunta/mapa_boias.py`**
+    - **Função**: Mapa-múndi (projeção de Robinson, com `cartopy`) com a posição das três boias, o nome da localidade e as coordenadas. Salva `mapa_boias.png` e `mapa_boias.pdf`. Na primeira execução, o `cartopy` baixa os contornos dos continentes, o que exige internet.
 
 ---
 
@@ -168,6 +220,46 @@ O erro médio, o RMSE e o coeficiente de correlação de Pearson são calculados
 \text{erro médio} = \frac{1}{N}\sum_{i=1}^{N}\left(H_{s,i} - \mathrm{WVHT}_i\right), \qquad \mathrm{RMSE} = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\left(H_{s,i} - \mathrm{WVHT}_i\right)^2}
 ```
 
+### Decodificação do espectro do ERA5
+
+O espectro bidimensional do ERA5 tem 24 direções e 30 frequências. A primeira frequência é $0.03453$ Hz e cada uma é a anterior multiplicada por 1,1:
+
+```math
+f_n = 0.03453 \times 1.1^{\,n-1}, \qquad n = 1, \dots, 30
+```
+
+Os valores são armazenados como $\log_{10}$ da densidade. Segundo a documentação do ERA5 ([ERA5: data documentation](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation), seção "Decoding 2D wave spectra in GRIB"), as células sem valor correspondem a pontos de terra ou a valores pequenos, abaixo de um limiar, que foram descartados; por isso, são substituídas por zero. O valor do limiar não é informado. O espectro em frequência é
+
+```math
+E(f) = \sum_{k=1}^{24} S(f, \theta_k)\,\Delta\theta, \qquad \Delta\theta = \frac{\pi}{12}
+```
+
+### Distribuição conjunta de $(H_s, T_p)$
+
+Como $T_p = 1/f_p$, o período de pico só assume os valores $T_k = 1/f_k$ das frequências do NDBC (ou do ERA5). Cada valor tem a sua caixa, com as bordas nos pontos médios entre valores vizinhos:
+
+```math
+b_k = \frac{T_k + T_{k+1}}{2}
+```
+
+A esbeltez de cada registro é calculada com o comprimento de onda de águas profundas no período de pico:
+
+```math
+\varepsilon = \frac{H_s}{L_p}, \qquad L_p = \frac{g\,T_p^2}{2\pi}
+```
+
+### Registros bimodais
+
+Os picos do espectro $E(f)$ de cada registro são localizados com `scipy.signal.find_peaks`. Sendo $p_0$ o pico mais alto, o registro é considerado bimodal se existe outro pico $p$ que satisfaz as três condições:
+
+```math
+E(f_p) \ge 0.20\,E(f_{p_0}), \qquad
+\frac{\max(f_p, f_{p_0})}{\min(f_p, f_{p_0})} \ge 1.3, \qquad
+\min_{f \text{ entre } f_p \text{ e } f_{p_0}} E(f) \le 0.50\,E(f_p)
+```
+
+A primeira é o limiar de altura; a segunda exige que os dois picos estejam separados em frequência; a terceira exige um vale entre eles. Os valores 0.50 e 1.3 são escolhas deste trabalho e podem ser alterados no cabeçalho do script (`FRAC_ALTURA`, `FRAC_VALE` e `RAZAO_FREQ_MIN`).
+
 ---
 
 ## Como Executar as Rotinas
@@ -214,3 +306,39 @@ Os códigos estão preparados para operar sequencialmente de forma automatizada.
     ```bash
     python valida-reconstrucao/teste_de_espectro_wavespectra.py
     ```
+
+11. Para baixar o ERA5 do ano de cada boia (exige conta no CDS e o `~/.cdsapirc`):
+    ```bash
+    python era5/era5-baixar-ano.py
+    ```
+12. Para decodificar os `.grib` em um `.npz` por boia:
+    ```bash
+    python era5/decodifica_anos.py
+    ```
+13. Para comparar o $H_s$ do ERA5 com o das boias:
+    ```bash
+    python era5/compara_hs_ano.py
+    ```
+14. Para comparar o espectro direcional do ERA5 com o da boia em um instante (definido no cabeçalho):
+    ```bash
+    python era5/reconstrucao_espectro.py
+    ```
+15. Para o histograma 2D pareado de boia e ERA5:
+    ```bash
+    python era5/compara_distribuicao_conjunta_era5.py
+    ```
+16. Para a distribuição conjunta de $(H_s, T_p)$ e a cobertura do conjunto sintético:
+    ```bash
+    python distribuicao-conjunta/distribuicao_conjunta_hs_tp.py
+    ```
+17. Para os registros bimodais e o teste do critério em espectros sintéticos:
+    ```bash
+    python distribuicao-conjunta/bimodalidade_hs_tp.py
+    python distribuicao-conjunta/teste_bimodalidade_sintetico.py
+    ```
+18. Para o mapa das boias:
+    ```bash
+    python distribuicao-conjunta/mapa_boias.py
+    ```
+
+Os scripts do ERA5 e da distribuição conjunta precisam também de `scipy`, `xarray`, `cfgrib` e `cdsapi` (e `cartopy`, para o mapa). Eles foram desenvolvidos com os dados em `~/Desktop/ic/era5` (ERA5) e `~/Desktop/ic/espectral-wave-data/spectral-wave-data-analysis-main/dados` (boias); para usar em outra máquina, ajuste as variáveis de caminho no cabeçalho de cada script (`base`, `base_era`, `base_dados`, `BASE` ou os caminhos de `npz` e `pkl`). Os arquivos de dados (`.grib`, `.npz`, `.nc`) não são incluídos no repositório.
