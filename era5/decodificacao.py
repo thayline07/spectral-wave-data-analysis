@@ -3,8 +3,8 @@ import os
 import numpy as np
 import xarray as xr
 
-# Decodifica os blocos de 3 em 3 horas de janeiro das três boias
-# e salva um arquivo npz por boia, com o mesmo formato do script dos 7 dias.
+# Decodifica os blocos de 3 em 3 horas do ano inteiro das três boias
+# e salva um arquivo npz por boia.
 
 base = os.path.expanduser("~/Desktop/ic/era5")
 
@@ -36,7 +36,7 @@ for boia, (ano, lat_b, lon_b) in boias.items():
 
     partes, tempos = [], []
     for arq in arquivos:
-        x, t, lat, lon = abre(arq)      
+        x, t, lat, lon = abre(arq)
         partes.append(x)
         tempos.append(t)
         print(" ", os.path.basename(arq), x.shape)
@@ -46,7 +46,6 @@ for boia, (ano, lat_b, lon_b) in boias.items():
 
     tempos, idx = np.unique(tempos, return_index=True)
     x = x[idx]
-
 
     print("  pontos de grade (lat, lon, distância à boia, fração de vazios):")
     melhor = None
@@ -76,7 +75,8 @@ for boia, (ano, lat_b, lon_b) in boias.items():
     Hs = 4.0 * np.sqrt(np.trapezoid(S.sum(axis=1) * dtheta, x=freq, axis=1))
 
     passos = np.unique(np.diff(tempos))
-    print(f"  horários: {S.shape[0]} (esperado 248 para 31 dias) | passos: {passos}")
+    esperado = 8 * (366 if ano % 4 == 0 else 365)
+    print(f"  horários: {S.shape[0]} (esperado {esperado} para o ano) | passos: {passos}")
     print(f"  Hs de {Hs.min():.2f} a {Hs.max():.2f} m")
 
     saida = os.path.join(base, f"era5_{boia}_{ano}_01_3h.npz")
