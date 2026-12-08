@@ -8,7 +8,7 @@ from scipy.signal import find_peaks
 # Um registro é bimodal se existe um pico, além do principal, com pelo menos FRAC_ALTURA da
 # altura do principal, separado dele por um vale e a uma distância mínima em frequência.
 
-BASE = "dados"   # pasta com dados/{boia}_{ano}/dados_{boia}_{ano}.pkl
+BASE = os.path.expanduser("~/Desktop/ic/espectral-wave-data/spectral-wave-data-analysis-main/dados")
 
 BOIA_INFO = {"41004": ("Edisto, Carolina do Sul", 32.502, -79.099),
              "41040": ("Atlântico Norte, a leste das Pequenas Antilhas", 14.568, -53.037),
